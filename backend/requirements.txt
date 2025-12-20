@@ -1,0 +1,14 @@
+fastapi
+uvicorn
+qiskit
+qiskit-aer
+numpy
+python-multipart
+firebase-admin
+google-cloud-run
+google-cloud-secret-manager
+google-cloud-logging
+cryptography
+pydantic-settings
+python-dotenv
+google-generativeai
