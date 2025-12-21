@@ -16,7 +16,8 @@ class Settings(BaseSettings):
     "http://localhost:5173",          # Vite local dev
     "http://localhost:3000",          # Optional local dev
     "https://q-96aac.web.app",         # Firebase Hosting
-    "https://q-96aac.firebaseapp.com"  # Firebase alternate domain
+    "https://q-96aac.firebaseapp.com",  # Firebase alternate domain
+    "*"                                 # Allow all for debugging (Cloud Run sometimes strips headers if not explicit)
     ]
 
 

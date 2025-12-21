@@ -13,8 +13,14 @@ function App() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const unsubscribe = subscribeToAuthChanges((u) => {
+    const unsubscribe = subscribeToAuthChanges(async (u) => {
       setUser(u);
+      if (u) {
+        const token = await u.getIdToken();
+        localStorage.setItem("token", token);
+      } else {
+        localStorage.removeItem("token");
+      }
       setLoading(false);
     });
     return () => unsubscribe();

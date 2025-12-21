@@ -14,10 +14,13 @@ def init_firebase():
         if cred_path and os.path.exists(cred_path):
             cred = credentials.Certificate(cred_path)
             firebase_admin.initialize_app(cred)
-            db = firestore.client()
-            print("[Firebase] Firestore initialized successfully.")
         else:
-            print("[Firebase] No credentials found. Firestore logging disabled.")
+            # Use Application Default Credentials (ADC) for Cloud Run/GCP
+            # Explicitly setting project ID helps avoid discovery issues
+            firebase_admin.initialize_app(options={'projectId': 'q-96aac'})
+            
+        db = firestore.client()
+        print("[Firebase] Firestore initialized successfully.")
     except Exception as e:
         print(f"[Firebase] Initialization failed: {e}")
 
