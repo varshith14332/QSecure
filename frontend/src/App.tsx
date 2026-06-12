@@ -31,7 +31,7 @@ function App() {
   return (
     <Router>
       <Navbar />
-      <div className="pt-20 pb-10 px-4 min-h-screen">
+      <div className={user ? "pt-20 pb-10 px-4 min-h-screen" : ""}>
         <Routes>
           <Route path="/login" element={!user ? <Login /> : <Navigate to="/" />} />
           <Route path="/" element={user ? <Home /> : <Navigate to="/login" />} />

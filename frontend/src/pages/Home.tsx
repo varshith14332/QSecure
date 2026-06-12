@@ -1,43 +1,195 @@
-﻿import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useState, useEffect, useRef } from 'react';
+import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import {
-    Send, Radio, Lock, Zap, AlertTriangle, ChevronDown, Eye, EyeOff,
-    ArrowRight, Sparkles, Shield, Activity, Atom
+    Send, Radio, Lock, Zap, AlertTriangle, Eye, EyeOff,
+    ArrowRight, Sparkles, Shield, Activity, Atom, Play, Pause, RefreshCw
 } from 'lucide-react';
+
+const QUANTUM_SYMBOLS = ['|↑⟩', '|→⟩', '|↗⟩', '|↖⟩', '|0⟩', '|1⟩', '|+⟩', '|-⟩'];
 
 export default function Home() {
     const navigate = useNavigate();
-    const [keyLength, setKeyLength] = useState(100);
-    const [evePresent, setEvePresent] = useState(false);
-    const [loading, setLoading] = useState(false);
-    const [qber, setQber] = useState(0);
-    const [isSecure, setIsSecure] = useState(true);
-    const [description, setDescription] = useState("System Idle. Ready to simulate.");
-    const [aliceKey, setAliceKey] = useState<string | undefined>(undefined);
-    const [configOpen, setConfigOpen] = useState(true);
     const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
 
+    // --- Core Simulator Settings ---
+    const [simMode, setSimMode] = useState<'stream' | 'manual'>('stream'); // Mode selector
+    const [keyLength, setKeyLength] = useState(100);
+    const [loading, setLoading] = useState(false);
+
+    // --- Combined Live Simulation State ---
+    const [isStreaming, setIsStreaming] = useState(true);
+    const [fiberLength, setFiberLength] = useState(12); // km (0 to 50 km)
+    const [eveInterceptionRate, setEveInterceptionRate] = useState(50); // % (0 to 100%)
+    const [isEveTapped, setIsEveTapped] = useState(false); // Hover tap state
+    const [isClampLocked, setIsClampLocked] = useState(false); // Lock clamp state
+    const [qber, setQber] = useState(0.035);
+    const [isSecure, setIsSecure] = useState(true);
+    const [description, setDescription] = useState("Quantum channel active. Stream nominal.");
+    const [aliceKey, setAliceKey] = useState<string>("110100101100...");
+    const [qberHistory, setQberHistory] = useState<number[]>(Array(30).fill(0.035));
+    const [livePhotons, setLivePhotons] = useState<Array<{ id: number; symbol: string; bit: string; status: 'secure' | 'interrupted' }>>([]);
+
+    // --- Tracks Mouse Hover Coordinate on Fiber Line for Hover Glow ---
+    const fiberRef = useRef<HTMLDivElement>(null);
+    const [fiberHoverX, setFiberHoverX] = useState(0);
+
+    // --- Tracking Global Mouse for Background Glow ---
     useEffect(() => {
         const handleMouse = (e: MouseEvent) => setMousePos({ x: e.clientX, y: e.clientY });
         window.addEventListener('mousemove', handleMouse);
         return () => window.removeEventListener('mousemove', handleMouse);
     }, []);
 
-    const handleSimulation = () => {
+    // --- Interactive Mouse Tap Fiber Coordinate Capture ---
+    const handleFiberMouseMove = (e: React.MouseEvent) => {
+        if (fiberRef.current) {
+            const rect = fiberRef.current.getBoundingClientRect();
+            setFiberHoverX(e.clientX - rect.left);
+        }
+    };
+
+    // --- Real-time Stream Interval Loop ---
+    useEffect(() => {
+        if (simMode !== 'stream' || !isStreaming) return;
+
+        const interval = setInterval(() => {
+            const isTapActive = isEveTapped || isClampLocked;
+            
+            // 1. Calculate base noise from fiber length (~0.28% error per km)
+            const baseNoise = fiberLength * 0.0028;
+            
+            // 2. Calculate Eve's disturbance: if tapping, Eve adds up to 25% error at 100% intercept intensity
+            const eveDisturbance = isTapActive ? (eveInterceptionRate / 100) * 0.25 : 0;
+            
+            // 3. Add random noise jitter to look realistic
+            const jitter = (Math.random() - 0.5) * 0.015;
+            
+            // 4. Sum up and cap QBER
+            const calculatedQber = Math.max(0.005, Math.min(0.5, baseNoise + eveDisturbance + jitter));
+            setQber(calculatedQber);
+
+            const secure = calculatedQber <= 0.11;
+            setIsSecure(secure);
+
+            // 5. Update live sieved keys
+            if (secure) {
+                const newBits = Array(3).fill(0).map(() => Math.random() > 0.5 ? '1' : '0').join('');
+                setAliceKey(prev => {
+                    const clean = prev.includes('DISCARDED') ? '' : prev.replace(/\./g, '');
+                    return ((clean + newBits).slice(-20)) + '...';
+                });
+            } else {
+                setAliceKey("DISCARDED (BREACH)");
+            }
+
+            // 6. Update Status Descriptions
+            if (isTapActive) {
+                if (secure) {
+                    setDescription(`⚠️ Active Eavesdropping (Rate: ${eveInterceptionRate}%). QBER: ${(calculatedQber * 100).toFixed(2)}% remains below 11.0% safety limit.`);
+                } else {
+                    setDescription(`🚨 BREACH! Active Eavesdropping detected. QBER: ${(calculatedQber * 100).toFixed(2)}% exceeds threshold. Session keys discarded.`);
+                }
+            } else {
+                if (secure) {
+                    setDescription(`✓ Channel secure (QBER: ${(calculatedQber * 100).toFixed(2)}%). Key stream running nominally.`);
+                } else {
+                    setDescription(`⚠️ High noise (QBER: ${(calculatedQber * 100).toFixed(2)}%). Physical attenuation exceeds maximum limits.`);
+                }
+            }
+
+            // 7. Push QBER to History
+            setQberHistory(prev => [...prev.slice(1), calculatedQber]);
+
+            // 8. Generate dynamic photons for visual flow
+            const newPhotons = Array(5).fill(0).map((_, i) => ({
+                id: Math.random() + i,
+                symbol: QUANTUM_SYMBOLS[Math.floor(Math.random() * QUANTUM_SYMBOLS.length)],
+                bit: Math.random() > 0.5 ? '1' : '0',
+                status: isTapActive && (Math.random() * 100 < eveInterceptionRate) ? 'interrupted' as const : 'secure' as const
+            }));
+            setLivePhotons(newPhotons);
+
+        }, 700);
+
+        return () => clearInterval(interval);
+    }, [simMode, isStreaming, fiberLength, eveInterceptionRate, isEveTapped, isClampLocked]);
+
+    // --- Manual Simulation Handlers (Original Mode) ---
+    const handleManualSimulation = () => {
         setLoading(true);
         setTimeout(() => {
-            const simQber = evePresent ? 0.15 + Math.random() * 0.05 : 0.02 + Math.random() * 0.03;
-            const simKey = Array(keyLength).fill(0).map(() => Math.random() > 0.5 ? '1' : '0').join('').slice(0, 64) + '...';
-            setQber(simQber);
-            setIsSecure(simQber <= 0.11);
-            setDescription(simQber <= 0.11
-                ? "✓ Quantum channel verified secure. Key exchange successful."
-                : "⚠ Security breach detected! QBER exceeds threshold."
-            );
-            setAliceKey(simKey);
+            const isTapActive = isClampLocked || isEveTapped;
+            const simQber = isTapActive
+                ? (fiberLength * 0.0028) + (eveInterceptionRate / 100) * 0.25 + (Math.random() * 0.03)
+                : (fiberLength * 0.0028) + (0.01 + Math.random() * 0.02);
+            
+            const finalQber = Math.max(0.005, Math.min(0.5, simQber));
+            setQber(finalQber);
+            
+            const secure = finalQber <= 0.11;
+            setIsSecure(secure);
+            
+            if (secure) {
+                setAliceKey(Array(16).fill(0).map(() => Math.random() > 0.5 ? '1' : '0').join('') + '...');
+                setDescription(`✓ Protocol complete. Key established successfully at QBER: ${(finalQber * 100).toFixed(2)}%.`);
+            } else {
+                setAliceKey("DISCARDED (BREACH)");
+                setDescription(`🚨 Security alert. QBER: ${(finalQber * 100).toFixed(2)}% breached 11% threshold.`);
+            }
+            
+            setQberHistory(prev => [...prev.slice(1), finalQber]);
             setLoading(false);
-        }, 2500);
+        }, 1800);
+    };
+
+    // --- Reset Simulator ---
+    const handleReset = () => {
+        setQber(0.03);
+        setAliceKey("110100101100...");
+        setIsSecure(true);
+        setDescription("Simulator reset. Ready.");
+        setQberHistory(Array(30).fill(0.03));
+        setLivePhotons([]);
+        setIsClampLocked(false);
+        setIsEveTapped(false);
+    };
+
+    // --- Render SVG Chart for rolling QBER ---
+    const renderRollingChart = () => {
+        const w = 600;
+        const h = 120;
+        const maxQ = 0.35; // y-axis represents 35% QBER max
+        
+        const pts = qberHistory.map((val, i) => {
+            const x = (i / (qberHistory.length - 1)) * w;
+            const y = h - (val / maxQ) * h;
+            return `${x},${y}`;
+        }).join(' ');
+
+        const threshY = h - (0.11 / maxQ) * h;
+
+        return (
+            <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: '100px', overflow: 'visible' }}>
+                <defs>
+                    <linearGradient id="chart-glow" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={isSecure ? "#00FFB3" : "#FF0055"} stopOpacity="0.25" />
+                        <stop offset="100%" stopColor="transparent" stopOpacity="0" />
+                    </linearGradient>
+                </defs>
+                {/* 11% Threshold Grid line */}
+                <line x1="0" y1={threshY} x2={w} y2={threshY} stroke="#FF0055" strokeWidth="1" strokeDasharray="5,5" opacity="0.8" />
+                <text x="5" y={threshY - 5} fill="#FF0055" fontSize="9" fontFamily="monospace" fontWeight="bold">
+                    THRESHOLD (11.0%)
+                </text>
+                
+                {/* Area under curve */}
+                <path d={`M 0,${h} L ${pts} L ${w},${h} Z`} fill="url(#chart-glow)" />
+
+                {/* Line Path */}
+                <polyline fill="none" stroke={isSecure ? "#00FFB3" : "#FF0055"} strokeWidth="2" points={pts} style={{ transition: 'stroke 0.3s' }} />
+            </svg>
+        );
     };
 
     return (
@@ -49,80 +201,52 @@ export default function Home() {
             overflow: 'hidden',
             position: 'relative',
         }}>
-            {/* Animated Background */}
+            {/* Animated Cyber Background */}
             <div style={{ position: 'fixed', inset: 0, overflow: 'hidden', pointerEvents: 'none' }}>
-                {/* Grid */}
                 <div style={{
                     position: 'absolute',
                     inset: 0,
                     backgroundImage: `
-                        linear-gradient(rgba(0, 255, 179, 0.03) 1px, transparent 1px),
-                        linear-gradient(90deg, rgba(0, 255, 179, 0.03) 1px, transparent 1px)
+                        linear-gradient(rgba(0, 255, 179, 0.02) 1px, transparent 1px),
+                        linear-gradient(90deg, rgba(0, 255, 179, 0.02) 1px, transparent 1px)
                     `,
                     backgroundSize: '80px 80px',
                     transform: 'perspective(500px) rotateX(60deg)',
                     transformOrigin: 'center top',
                 }} />
 
-                {/* Glowing Orbs */}
+                {/* Glowing Background Blobs */}
                 <motion.div
-                    animate={{ x: [0, 100, 0], y: [0, -50, 0], scale: [1, 1.3, 1] }}
-                    transition={{ duration: 20, repeat: Infinity, ease: "easeInOut" }}
+                    animate={{ x: [0, 60, 0], y: [0, -40, 0], scale: [1, 1.2, 1] }}
+                    transition={{ duration: 18, repeat: Infinity, ease: "easeInOut" }}
                     style={{
                         position: 'absolute',
-                        top: '20%',
-                        left: '20%',
-                        width: '500px',
-                        height: '500px',
+                        top: '15%',
+                        left: '15%',
+                        width: '450px',
+                        height: '450px',
                         borderRadius: '50%',
-                        background: 'radial-gradient(circle, rgba(0, 255, 179, 0.15) 0%, transparent 60%)',
+                        background: 'radial-gradient(circle, rgba(0, 255, 179, 0.12) 0%, transparent 60%)',
                         filter: 'blur(60px)',
                     }}
                 />
                 <motion.div
-                    animate={{ x: [0, -80, 0], y: [0, 60, 0], scale: [1, 1.2, 1] }}
-                    transition={{ duration: 15, repeat: Infinity, ease: "easeInOut", delay: 3 }}
+                    animate={{ x: [0, -60, 0], y: [0, 40, 0], scale: [1, 1.1, 1] }}
+                    transition={{ duration: 14, repeat: Infinity, ease: "easeInOut", delay: 2 }}
                     style={{
                         position: 'absolute',
-                        top: '40%',
-                        right: '10%',
-                        width: '400px',
-                        height: '400px',
+                        top: '45%',
+                        right: '15%',
+                        width: '350px',
+                        height: '350px',
                         borderRadius: '50%',
-                        background: 'radial-gradient(circle, rgba(139, 92, 246, 0.15) 0%, transparent 60%)',
+                        background: 'radial-gradient(circle, rgba(139, 92, 246, 0.1) 0%, transparent 60%)',
                         filter: 'blur(60px)',
                     }}
                 />
-
-                {/* Floating Particles */}
-                {[...Array(30)].map((_, i) => (
-                    <motion.div
-                        key={i}
-                        animate={{
-                            y: [0, -200, 0],
-                            x: [0, Math.random() * 100 - 50, 0],
-                            opacity: [0, 0.8, 0],
-                        }}
-                        transition={{
-                            duration: Math.random() * 10 + 8,
-                            repeat: Infinity,
-                            delay: Math.random() * 8,
-                        }}
-                        style={{
-                            position: 'absolute',
-                            left: `${Math.random() * 100}%`,
-                            top: `${Math.random() * 100}%`,
-                            width: Math.random() * 4 + 2,
-                            height: Math.random() * 4 + 2,
-                            borderRadius: '50%',
-                            background: i % 2 === 0 ? '#00FFB3' : '#8B5CF6',
-                            boxShadow: i % 2 === 0 ? '0 0 15px #00FFB3' : '0 0 15px #8B5CF6',
-                        }}
-                    />
-                ))}
             </div>
 
-            {/* Mouse Glow */}
+            {/* Cursor Glow */}
             <div style={{
                 position: 'fixed',
                 left: mousePos.x - 200,
@@ -130,27 +254,26 @@ export default function Home() {
                 width: 400,
                 height: 400,
                 borderRadius: '50%',
-                background: 'radial-gradient(circle, rgba(0, 255, 179, 0.08) 0%, transparent 70%)',
+                background: 'radial-gradient(circle, rgba(0, 255, 179, 0.06) 0%, transparent 70%)',
                 pointerEvents: 'none',
                 zIndex: 1,
             }} />
 
-            {/* ===== HERO ===== */}
+            {/* ===== HERO SECTION ===== */}
             <section style={{
                 position: 'relative',
-                minHeight: '100vh',
+                minHeight: '80vh',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                padding: '0 24px',
+                padding: '40px 24px',
                 zIndex: 10,
             }}>
                 <div style={{ maxWidth: '1000px', textAlign: 'center' }}>
-                    {/* Badge */}
+                    {/* Glowing active badge */}
                     <motion.div
-                        initial={{ opacity: 0, y: 20 }}
+                        initial={{ opacity: 0, y: 15 }}
                         animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.8 }}
                         style={{
                             display: 'inline-flex',
                             alignItems: 'center',
@@ -160,703 +283,658 @@ export default function Home() {
                             background: 'linear-gradient(135deg, rgba(0, 255, 179, 0.15) 0%, rgba(139, 92, 246, 0.15) 100%)',
                             border: '1px solid rgba(0, 255, 179, 0.4)',
                             boxShadow: '0 0 30px rgba(0, 255, 179, 0.3)',
-                            marginBottom: '32px',
+                            marginBottom: '28px',
                         }}
                     >
-                        <motion.div animate={{ scale: [1, 1.3, 1] }} transition={{ duration: 2, repeat: Infinity }}>
-                            <Sparkles size={18} color="#00FFB3" />
-                        </motion.div>
-                        <span style={{ fontSize: '14px', fontFamily: 'monospace', color: '#00FFB3', letterSpacing: '2px' }}>
-                            QUANTUM CORE ACTIVE
+                        <Sparkles size={16} color="#00FFB3" />
+                        <span style={{ fontSize: '12px', fontFamily: 'monospace', color: '#00FFB3', letterSpacing: '2px', fontWeight: 'bold' }}>
+                            REAL-TIME SIMULATOR ACTIVE
                         </span>
-                        <motion.div
-                            animate={{ opacity: [1, 0.3, 1] }}
-                            transition={{ duration: 1.5, repeat: Infinity }}
-                            style={{ width: 8, height: 8, borderRadius: '50%', background: '#00FFB3', boxShadow: '0 0 10px #00FFB3' }}
-                        />
                     </motion.div>
 
-                    {/* Title */}
-                    <motion.h1
-                        initial={{ opacity: 0, y: 30 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 1, delay: 0.2 }}
-                        style={{
-                            fontSize: 'clamp(64px, 12vw, 140px)',
-                            fontWeight: 900,
-                            margin: 0,
-                            background: 'linear-gradient(135deg, #00FFB3 0%, #8B5CF6 50%, #00FFB3 100%)',
-                            backgroundSize: '200% 200%',
-                            WebkitBackgroundClip: 'text',
-                            WebkitTextFillColor: 'transparent',
-                            animation: 'gradient-shift 4s ease infinite',
-                            textShadow: '0 0 100px rgba(0, 255, 179, 0.5)',
-                            letterSpacing: '-2px',
-                        }}
-                    >
-                        QSecure
-                    </motion.h1>
+                    <h1 style={{
+                        fontSize: 'clamp(50px, 8vw, 100px)',
+                        fontWeight: 900,
+                        margin: 0,
+                        background: 'linear-gradient(135deg, #00FFB3 0%, #8B5CF6 50%, #00FFB3 100%)',
+                        backgroundSize: '200% 200%',
+                        WebkitBackgroundClip: 'text',
+                        WebkitTextFillColor: 'transparent',
+                        textShadow: '0 0 80px rgba(0, 255, 179, 0.3)',
+                        letterSpacing: '-1.5px',
+                        marginBottom: '1rem'
+                    }}>
+                        QSecure Core
+                    </h1>
+                    <p style={{
+                        fontSize: 'clamp(20px, 3vw, 32px)',
+                        fontWeight: 300,
+                        color: 'rgba(255, 255, 255, 0.85)',
+                        marginBottom: '20px',
+                    }}>
+                        Quantum Key Distribution & Interception Panel
+                    </p>
 
-                    <motion.p
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 1, delay: 0.4 }}
-                        style={{
-                            fontSize: 'clamp(24px, 4vw, 40px)',
-                            fontWeight: 300,
-                            color: 'rgba(255, 255, 255, 0.85)',
-                            margin: '16px 0 8px 0',
-                        }}
-                    >
-                        Quantum-Safe Security
-                    </motion.p>
+                    <p style={{
+                        fontSize: '15px',
+                        fontFamily: 'monospace',
+                        color: 'rgba(255, 255, 255, 0.45)',
+                        maxWidth: '620px',
+                        margin: '0 auto 36px auto',
+                        lineHeight: 1.7
+                    }}>
+                        Experience BB84 quantum security. Tap the optical fiber line to simulate eavesdropping, or adjust parameters to analyze decoherence limits.
+                    </p>
 
-                    <motion.p
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 1, delay: 0.5 }}
-                        style={{
-                            fontSize: '20px',
-                            color: 'rgba(255, 255, 255, 0.5)',
-                            marginBottom: '24px',
-                        }}
-                    >
-                        for the Post-Quantum Era
-                    </motion.p>
-
-                    <motion.p
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        transition={{ delay: 0.7 }}
-                        style={{
-                            fontSize: '14px',
-                            fontFamily: 'monospace',
-                            color: 'rgba(255, 255, 255, 0.4)',
-                            maxWidth: '600px',
-                            margin: '0 auto 40px auto',
-                            lineHeight: 1.8,
-                        }}
-                    >
-                        Experience real-time BB84 quantum key distribution simulation.
-                        <br />Unbreakable encryption meets elegant simplicity.
-                    </motion.p>
-
-                    {/* CTA Buttons */}
-                    <motion.div
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: 0.9 }}
-                        style={{ display: 'flex', justifyContent: 'center', gap: '20px', flexWrap: 'wrap' }}
-                    >
-                        <motion.button
+                    <div style={{ display: 'flex', justifyContent: 'center', gap: '16px' }}>
+                        <button
                             onClick={() => document.getElementById('simulator')?.scrollIntoView({ behavior: 'smooth' })}
-                            whileHover={{ scale: 1.05, boxShadow: '0 0 60px rgba(0, 255, 179, 0.6)' }}
-                            whileTap={{ scale: 0.98 }}
                             style={{
-                                padding: '18px 36px',
-                                fontSize: '18px',
+                                padding: '16px 32px',
+                                fontSize: '16px',
                                 fontWeight: 700,
                                 color: '#00FFB3',
-                                background: 'linear-gradient(135deg, rgba(0, 255, 179, 0.2) 0%, rgba(0, 255, 179, 0.1) 100%)',
-                                border: '2px solid rgba(0, 255, 179, 0.6)',
-                                borderRadius: '16px',
+                                background: 'linear-gradient(135deg, rgba(0, 255, 179, 0.2) 0%, rgba(0, 255, 179, 0.08) 100%)',
+                                border: '2px solid rgba(0, 255, 179, 0.5)',
+                                borderRadius: '12px',
                                 cursor: 'pointer',
-                                boxShadow: '0 0 40px rgba(0, 255, 179, 0.4), inset 0 0 20px rgba(0, 255, 179, 0.1)',
+                                boxShadow: '0 0 30px rgba(0, 255, 179, 0.25)',
                                 display: 'flex',
                                 alignItems: 'center',
-                                gap: '12px',
+                                gap: '10px'
                             }}
                         >
-                            <Zap size={22} />
-                            Start Simulation
-                        </motion.button>
-
-                        <motion.button
-                            onClick={() => navigate('/analytics')}
-                            whileHover={{ scale: 1.05, borderColor: 'rgba(139, 92, 246, 0.6)' }}
-                            whileTap={{ scale: 0.98 }}
-                            style={{
-                                padding: '18px 36px',
-                                fontSize: '18px',
-                                fontWeight: 600,
-                                color: 'rgba(255, 255, 255, 0.7)',
-                                background: 'rgba(255, 255, 255, 0.05)',
-                                border: '1px solid rgba(255, 255, 255, 0.2)',
-                                borderRadius: '16px',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '12px',
-                            }}
-                        >
-                            <Activity size={20} />
-                            View Analytics
-                        </motion.button>
-                    </motion.div>
-
-                    {/* Scroll Indicator */}
-                    <motion.div
-                        animate={{ y: [0, 10, 0] }}
-                        transition={{ duration: 2, repeat: Infinity }}
-                        style={{ position: 'absolute', bottom: '40px', left: '50%', transform: 'translateX(-50%)' }}
-                    >
-                        <ChevronDown size={36} color="rgba(255,255,255,0.3)" />
-                    </motion.div>
+                            <Zap size={18} />
+                            Launch Dashboard
+                        </button>
+                    </div>
                 </div>
             </section>
 
-            {/* ===== STATUS BAR ===== */}
+            {/* ===== REAL-TIME STATUS BAR ===== */}
             <section style={{
                 position: 'sticky',
                 top: 0,
                 zIndex: 50,
-                background: 'linear-gradient(180deg, rgba(10, 10, 15, 0.98) 0%, rgba(10, 10, 15, 0.95) 100%)',
+                background: 'rgba(10, 10, 15, 0.95)',
                 backdropFilter: 'blur(20px)',
                 borderBottom: '1px solid rgba(0, 255, 179, 0.15)',
-                boxShadow: '0 10px 60px rgba(0, 0, 0, 0.5)',
+                boxShadow: '0 10px 40px rgba(0, 0, 0, 0.4)',
             }}>
                 <div style={{
                     maxWidth: '1200px',
                     margin: '0 auto',
-                    padding: '20px 24px',
+                    padding: '16px 24px',
                     display: 'flex',
                     justifyContent: 'center',
                     flexWrap: 'wrap',
                     gap: '40px',
                 }}>
-                    <StatusItem icon={<Shield size={20} />} label="Channel" value={isSecure ? "SECURE" : "BREACH"} color={isSecure ? '#00FFB3' : '#EF4444'} />
-                    <StatusItem icon={<Activity size={20} />} label="QBER" value={`${(qber * 100).toFixed(2)}%`} color={qber > 0.11 ? '#EF4444' : '#00FFB3'} />
-                    <StatusItem icon={<Lock size={20} />} label="Key Size" value={`${keyLength} Qubits`} color="#8B5CF6" />
-                    <StatusItem icon={<AlertTriangle size={20} />} label="Threshold" value="11.00%" color="rgba(255,255,255,0.6)" />
+                    <StatusItem icon={<Shield size={18} />} label="Channel" value={isSecure ? "SECURE" : "BREACH"} color={isSecure ? '#00FFB3' : '#FF0055'} />
+                    <StatusItem icon={<Activity size={18} />} label="QBER" value={`${(qber * 100).toFixed(2)}%`} color={qber > 0.11 ? '#FF0055' : '#00FFB3'} />
+                    <StatusItem icon={<Lock size={18} />} label="Sieve State" value={simMode === 'stream' ? 'Continuous Stream' : 'Single Session'} color="#8B5CF6" />
+                    <StatusItem icon={<AlertTriangle size={18} />} label="Eve Tap" value={(isEveTapped || isClampLocked) ? "ACTIVE" : "NONE"} color={(isEveTapped || isClampLocked) ? '#FF0055' : 'rgba(255,255,255,0.4)'} />
                 </div>
             </section>
 
-            {/* ===== SIMULATOR ===== */}
-            <section id="simulator" style={{ padding: '120px 24px', position: 'relative', zIndex: 10 }}>
+            {/* ===== MAIN SIMULATOR CONTROL PANEL ===== */}
+            <section id="simulator" style={{ padding: '80px 24px', position: 'relative', zIndex: 10 }}>
                 <div style={{ maxWidth: '1400px', margin: '0 auto' }}>
-                    {/* Section Title */}
-                    <motion.div
-                        initial={{ opacity: 0, y: 30 }}
-                        whileInView={{ opacity: 1, y: 0 }}
-                        viewport={{ once: true }}
-                        style={{ textAlign: 'center', marginBottom: '80px' }}
-                    >
-                        <h2 style={{
-                            fontSize: 'clamp(36px, 5vw, 56px)',
-                            fontWeight: 800,
-                            background: 'linear-gradient(135deg, #00FFB3 0%, #8B5CF6 100%)',
-                            WebkitBackgroundClip: 'text',
-                            WebkitTextFillColor: 'transparent',
-                            margin: 0,
-                        }}>
-                            Live Quantum Simulation
-                        </h2>
-                        <p style={{ fontSize: '18px', color: 'rgba(255,255,255,0.5)', marginTop: '16px' }}>
-                            Experience the BB84 quantum key distribution protocol in action
-                        </p>
-                    </motion.div>
+                    
+                    {/* Simulation mode switcher row */}
+                    <div style={{
+                        display: 'flex',
+                        justifyContent: 'center',
+                        marginBottom: '40px',
+                        gap: '12px'
+                    }}>
+                        <button
+                            onClick={() => { setSimMode('stream'); handleReset(); }}
+                            style={{
+                                padding: '10px 20px',
+                                border: '1px solid ' + (simMode === 'stream' ? 'var(--color-primary)' : 'rgba(255,255,255,0.1)'),
+                                background: simMode === 'stream' ? 'rgba(0, 255, 179, 0.1)' : 'rgba(0,0,0,0.3)',
+                                color: simMode === 'stream' ? 'var(--color-primary)' : 'rgba(255,255,255,0.5)',
+                                borderRadius: '8px',
+                                fontWeight: 600,
+                                fontSize: '13px',
+                                fontFamily: 'monospace',
+                                cursor: 'pointer',
+                                transition: 'all 0.2s'
+                            }}
+                        >
+                            ● LIVE STREAM MODE
+                        </button>
+                        <button
+                            onClick={() => { setSimMode('manual'); handleReset(); }}
+                            style={{
+                                padding: '10px 20px',
+                                border: '1px solid ' + (simMode === 'manual' ? 'var(--color-secondary)' : 'rgba(255,255,255,0.1)'),
+                                background: simMode === 'manual' ? 'rgba(123, 97, 255, 0.15)' : 'rgba(0,0,0,0.3)',
+                                color: simMode === 'manual' ? 'var(--color-secondary)' : 'rgba(255,255,255,0.5)',
+                                borderRadius: '8px',
+                                fontWeight: 600,
+                                fontSize: '13px',
+                                fontFamily: 'monospace',
+                                cursor: 'pointer',
+                                transition: 'all 0.2s'
+                            }}
+                        >
+                            ⚙ SINGLE SESSION MODE
+                        </button>
+                    </div>
 
-                    {/* Three Cards Grid */}
                     <div style={{
                         display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
                         gap: '32px',
-                        position: 'relative',
                     }}>
-                        {/* ALICE */}
-                        <SimCard title="Alice" subtitle="Quantum Sender" icon={<Send size={28} />} color="#00FFB3" delay={0}>
-                            <motion.button
-                                onClick={() => setConfigOpen(!configOpen)}
-                                whileHover={{ background: 'rgba(0, 255, 179, 0.15)' }}
-                                style={{
-                                    width: '100%',
-                                    padding: '16px',
-                                    borderRadius: '12px',
-                                    background: 'rgba(0, 255, 179, 0.08)',
-                                    border: 'none',
-                                    color: 'rgba(255,255,255,0.8)',
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    justifyContent: 'space-between',
-                                    alignItems: 'center',
-                                    fontSize: '14px',
-                                    fontFamily: 'monospace',
-                                }}
-                            >
-                                Configuration
-                                <motion.div animate={{ rotate: configOpen ? 180 : 0 }}>
-                                    <ChevronDown size={20} color="#00FFB3" />
-                                </motion.div>
-                            </motion.button>
-
-                            <AnimatePresence>
-                                {configOpen && (
-                                    <motion.div
-                                        initial={{ height: 0, opacity: 0 }}
-                                        animate={{ height: 'auto', opacity: 1 }}
-                                        exit={{ height: 0, opacity: 0 }}
-                                        style={{ overflow: 'hidden', marginTop: '16px' }}
-                                    >
-                                        <div style={{ padding: '20px', borderRadius: '12px', background: 'rgba(0,0,0,0.4)' }}>
-                                            <label style={{ display: 'block' }}>
-                                                <span style={{ fontSize: '12px', color: '#00FFB3', fontFamily: 'monospace', textTransform: 'uppercase', letterSpacing: '1px' }}>
-                                                    Qubit Count
-                                                </span>
-                                                <input
-                                                    type="number"
-                                                    value={keyLength}
-                                                    onChange={(e) => setKeyLength(Math.max(10, Math.min(1000, parseInt(e.target.value) || 0)))}
-                                                    style={{
-                                                        width: '100%',
-                                                        marginTop: '8px',
-                                                        padding: '14px',
-                                                        borderRadius: '8px',
-                                                        background: 'rgba(0,0,0,0.5)',
-                                                        border: '1px solid rgba(0, 255, 179, 0.3)',
-                                                        color: '#fff',
-                                                        fontSize: '16px',
-                                                        fontFamily: 'monospace',
-                                                    }}
-                                                />
-                                                <div style={{ marginTop: '12px', height: '4px', borderRadius: '2px', background: 'rgba(0,0,0,0.5)', overflow: 'hidden' }}>
-                                                    <motion.div
-                                                        animate={{ width: `${(keyLength / 1000) * 100}%` }}
-                                                        style={{ height: '100%', background: 'linear-gradient(90deg, #00FFB3, #8B5CF6)', borderRadius: '2px' }}
-                                                    />
-                                                </div>
-                                            </label>
-                                        </div>
-                                    </motion.div>
-                                )}
-                            </AnimatePresence>
-
-                            {/* Transmit Button */}
-                            <motion.button
-                                onClick={handleSimulation}
-                                disabled={loading}
-                                whileHover={{ scale: loading ? 1 : 1.02, boxShadow: '0 0 60px rgba(0, 255, 179, 0.5)' }}
-                                whileTap={{ scale: loading ? 1 : 0.98 }}
-                                style={{
-                                    width: '100%',
-                                    marginTop: '20px',
-                                    padding: '20px',
-                                    borderRadius: '14px',
-                                    background: 'linear-gradient(135deg, rgba(0, 255, 179, 0.25) 0%, rgba(0, 255, 179, 0.15) 100%)',
-                                    border: '2px solid rgba(0, 255, 179, 0.6)',
-                                    color: '#00FFB3',
-                                    fontSize: '18px',
-                                    fontWeight: 700,
-                                    cursor: loading ? 'wait' : 'pointer',
-                                    boxShadow: '0 0 40px rgba(0, 255, 179, 0.3)',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    gap: '12px',
-                                    opacity: loading ? 0.7 : 1,
-                                    position: 'relative',
-                                    overflow: 'hidden',
-                                }}
-                            >
-                                {loading && (
-                                    <motion.div
-                                        animate={{ x: ['-100%', '200%'] }}
-                                        transition={{ duration: 1.5, repeat: Infinity, ease: 'linear' }}
-                                        style={{
-                                            position: 'absolute',
-                                            inset: 0,
-                                            background: 'linear-gradient(90deg, transparent, rgba(0,255,179,0.3), transparent)',
-                                        }}
-                                    />
-                                )}
-                                <motion.div animate={{ rotate: loading ? 360 : 0 }} transition={{ duration: 1, repeat: loading ? Infinity : 0, ease: 'linear' }}>
-                                    <Zap size={24} />
-                                </motion.div>
-                                <span style={{ position: 'relative' }}>{loading ? 'Transmitting...' : 'Initialize Protocol'}</span>
-                            </motion.button>
-
-                            {/* Generated Key */}
-                            <AnimatePresence>
-                                {aliceKey && (
-                                    <motion.div
-                                        initial={{ opacity: 0, y: 20 }}
-                                        animate={{ opacity: 1, y: 0 }}
-                                        exit={{ opacity: 0, y: -20 }}
-                                        style={{
-                                            marginTop: '20px',
-                                            padding: '20px',
-                                            borderRadius: '12px',
-                                            background: 'rgba(0,0,0,0.4)',
-                                            border: '1px solid rgba(0, 255, 179, 0.3)',
-                                        }}
-                                    >
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-                                            <Lock size={16} color="#00FFB3" />
-                                            <span style={{ fontSize: '12px', color: '#00FFB3', fontFamily: 'monospace', textTransform: 'uppercase' }}>Generated Key</span>
-                                        </div>
-                                        <div style={{
-                                            padding: '12px',
-                                            borderRadius: '8px',
-                                            background: 'rgba(0,0,0,0.5)',
-                                            fontFamily: 'monospace',
-                                            fontSize: '12px',
-                                            color: 'rgba(0, 255, 179, 0.8)',
-                                            wordBreak: 'break-all',
-                                            lineHeight: 1.6,
-                                        }}>
-                                            {aliceKey}
-                                        </div>
-                                    </motion.div>
-                                )}
-                            </AnimatePresence>
-                        </SimCard>
-
-                        {/* CHANNEL */}
-                        <SimCard title="Quantum Channel" subtitle="Photon Transmission" icon={<Radio size={28} />} color="#8B5CF6" delay={0.15}>
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '30px 0', gap: '30px' }}>
-                                {/* Transmission Animation */}
-                                <div style={{ position: 'relative', width: '140px', height: '140px' }}>
-                                    {loading && [...Array(3)].map((_, i) => (
-                                        <motion.div
-                                            key={i}
-                                            initial={{ scale: 0, opacity: 1 }}
-                                            animate={{ scale: [0, 2.5], opacity: [1, 0] }}
-                                            transition={{ duration: 2, repeat: Infinity, delay: i * 0.6 }}
+                        {/* 1. SENDER: ALICE */}
+                        <SimCard title="Alice" subtitle="Quantum Transmitter" icon={<Send size={24} />} color="#00FFB3">
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                                {/* Configuration */}
+                                <div style={{ padding: '16px', borderRadius: '12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.05)' }}>
+                                    <label style={{ display: 'block', marginBottom: '8px' }}>
+                                        <span style={{ fontSize: '11px', fontFamily: 'monospace', color: 'rgba(255,255,255,0.4)' }}>KEY RESOLUTION (BITS)</span>
+                                        <input
+                                            type="number"
+                                            value={keyLength}
+                                            disabled={simMode === 'stream'}
+                                            onChange={(e) => setKeyLength(Math.max(10, Math.min(500, parseInt(e.target.value) || 100)))}
                                             style={{
-                                                position: 'absolute',
-                                                inset: 0,
-                                                borderRadius: '50%',
-                                                border: '2px solid #8B5CF6',
+                                                marginTop: '6px',
+                                                background: 'rgba(0,0,0,0.5)',
+                                                border: '1px solid rgba(255,255,255,0.1)',
+                                                color: '#fff',
+                                                opacity: simMode === 'stream' ? 0.5 : 1
                                             }}
                                         />
-                                    ))}
-                                    <motion.div
-                                        animate={{
-                                            boxShadow: loading
-                                                ? ['0 0 60px rgba(139, 92, 246, 0.6)', '0 0 120px rgba(139, 92, 246, 1)', '0 0 60px rgba(139, 92, 246, 0.6)']
-                                                : '0 0 60px rgba(139, 92, 246, 0.6)',
-                                        }}
-                                        transition={{ duration: 1.5, repeat: Infinity }}
+                                    </label>
+                                    <p style={{ margin: 0, fontSize: '11px', color: 'rgba(255,255,255,0.35)' }}>
+                                        {simMode === 'stream' ? '※ In Live Stream mode, bits are generated continuously.' : '※ Configure sieved seed key length.'}
+                                    </p>
+                                </div>
+
+                                {/* Manual trigger buttons */}
+                                {simMode === 'manual' ? (
+                                    <button
+                                        onClick={handleManualSimulation}
+                                        disabled={loading}
                                         style={{
-                                            position: 'absolute',
-                                            inset: 0,
-                                            borderRadius: '50%',
-                                            background: 'radial-gradient(circle, rgba(139, 92, 246, 0.3) 0%, transparent 70%)',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
+                                            width: '100%',
+                                            padding: '16px',
+                                            borderRadius: '12px',
+                                            background: 'linear-gradient(135deg, rgba(0, 255, 179, 0.25) 0%, rgba(0, 255, 179, 0.1) 100%)',
+                                            border: '2px solid rgba(0, 255, 179, 0.6)',
+                                            color: '#00FFB3',
+                                            fontWeight: 'bold',
+                                            fontSize: '15px',
+                                            cursor: loading ? 'wait' : 'pointer'
                                         }}
                                     >
-                                        <Atom size={56} color="#8B5CF6" />
-                                    </motion.div>
-                                </div>
-
-                                {/* Photon Flow */}
-                                <div style={{ display: 'flex', gap: '8px' }}>
-                                    {[...Array(5)].map((_, i) => (
-                                        <motion.div
-                                            key={i}
-                                            animate={{
-                                                scale: loading ? [1, 1.5, 1] : 1,
-                                                opacity: loading ? [0.3, 1, 0.3] : 0.3,
+                                        {loading ? 'Sifting Keys...' : 'INITIATE KEY EXCHANGE'}
+                                    </button>
+                                ) : (
+                                    <div style={{ display: 'flex', gap: '10px' }}>
+                                        <button
+                                            onClick={() => setIsStreaming(!isStreaming)}
+                                            style={{
+                                                flex: 1,
+                                                padding: '14px',
+                                                borderRadius: '10px',
+                                                border: '1px solid ' + (isStreaming ? '#FF0055' : '#00FFB3'),
+                                                background: isStreaming ? 'rgba(255,0,85,0.1)' : 'rgba(0,255,179,0.1)',
+                                                color: isStreaming ? '#FF0055' : '#00FFB3',
+                                                fontWeight: 'bold',
+                                                cursor: 'pointer',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                gap: '8px'
                                             }}
-                                            transition={{ duration: 0.8, repeat: loading ? Infinity : 0, delay: i * 0.15 }}
                                         >
-                                            <ArrowRight size={20} color="rgba(139, 92, 246, 0.7)" />
-                                        </motion.div>
-                                    ))}
+                                            {isStreaming ? <Pause size={16} /> : <Play size={16} />}
+                                            {isStreaming ? 'PAUSE STREAM' : 'RESUME STREAM'}
+                                        </button>
+                                        <button
+                                            onClick={handleReset}
+                                            style={{
+                                                padding: '14px',
+                                                borderRadius: '10px',
+                                                background: 'rgba(255,255,255,0.05)',
+                                                border: '1px solid rgba(255,255,255,0.1)',
+                                                color: '#fff',
+                                                cursor: 'pointer'
+                                            }}
+                                        >
+                                            <RefreshCw size={16} />
+                                        </button>
+                                    </div>
+                                )}
+
+                                {/* Key preview block */}
+                                <div style={{
+                                    padding: '16px',
+                                    borderRadius: '12px',
+                                    background: 'rgba(0,0,0,0.4)',
+                                    border: '1px solid rgba(0, 255, 179, 0.15)'
+                                }}>
+                                    <span style={{ fontSize: '10px', fontFamily: 'monospace', color: 'var(--color-primary)', display: 'block', marginBottom: '8px' }}>
+                                        ALICE KEY SEED
+                                    </span>
+                                    <div style={{
+                                        fontFamily: 'monospace',
+                                        fontSize: '13px',
+                                        color: aliceKey.includes('DISCARDED') ? '#FF0055' : '#00FFB3',
+                                        wordBreak: 'break-all',
+                                        background: 'rgba(0,0,0,0.3)',
+                                        padding: '10px',
+                                        borderRadius: '8px'
+                                    }}>
+                                        {aliceKey}
+                                    </div>
+                                </div>
+                            </div>
+                        </SimCard>
+
+                        {/* 2. TRANSMISSION: QUANTUM CHANNEL */}
+                        <SimCard title="Quantum Channel" subtitle="Interactive Optical Fiber" icon={<Radio size={24} />} color="#8B5CF6">
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                                
+                                {/* INTERACTIVE HOVER TAP ZONE */}
+                                <div style={{ textAlign: 'center' }}>
+                                    <span style={{ fontSize: '10px', fontFamily: 'monospace', color: 'rgba(255,255,255,0.4)', display: 'block', marginBottom: '8px', textTransform: 'uppercase' }}>
+                                        Interactive Fiber Line (Hover to Tap)
+                                    </span>
+                                    
+                                    <div
+                                        ref={fiberRef}
+                                        onMouseMove={handleFiberMouseMove}
+                                        onMouseEnter={() => setIsEveTapped(true)}
+                                        onMouseLeave={() => setIsEveTapped(false)}
+                                        style={{
+                                            width: '100%',
+                                            height: '50px',
+                                            position: 'relative',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            cursor: 'crosshair',
+                                            borderRadius: '12px',
+                                            background: (isEveTapped || isClampLocked) ? 'rgba(255, 0, 85, 0.04)' : 'rgba(255, 255, 255, 0.02)',
+                                            border: '1px dashed ' + ((isEveTapped || isClampLocked) ? '#FF0055' : 'rgba(255, 255, 255, 0.1)'),
+                                            padding: '0 16px',
+                                            transition: 'all 0.3s'
+                                        }}
+                                    >
+                                        {/* Physical Fiber cable */}
+                                        <div style={{
+                                            width: '100%',
+                                            height: '4px',
+                                            background: (isEveTapped || isClampLocked)
+                                                ? 'linear-gradient(90deg, #00FFB3 0%, #FF0055 50%, #8B5CF6 100%)'
+                                                : 'linear-gradient(90deg, #00FFB3 0%, #8B5CF6 50%, #00FFB3 100%)',
+                                            boxShadow: (isEveTapped || isClampLocked)
+                                                ? '0 0 15px rgba(255,0,85,0.5)'
+                                                : '0 0 10px rgba(0, 255, 179, 0.2)',
+                                            borderRadius: '2px',
+                                            position: 'relative'
+                                        }}>
+                                            {/* Live Photons traveling */}
+                                            {simMode === 'stream' && isStreaming && livePhotons.map((p, idx) => (
+                                                <motion.div
+                                                    key={p.id}
+                                                    initial={{ x: -10, opacity: 0 }}
+                                                    animate={{ x: '100%', opacity: [0, 1, 1, 0] }}
+                                                    transition={{ duration: 1.6, delay: idx * 0.12, ease: 'linear' }}
+                                                    style={{
+                                                        position: 'absolute',
+                                                        left: 0,
+                                                        top: '-6px',
+                                                        color: p.status === 'interrupted' ? '#FF0055' : '#00FFB3',
+                                                        textShadow: p.status === 'interrupted' ? '0 0 8px #FF0055' : '0 0 8px #00FFB3',
+                                                        fontSize: '11px',
+                                                        fontFamily: 'monospace',
+                                                        fontWeight: 'bold',
+                                                        display: 'flex',
+                                                        flexDirection: 'column',
+                                                        alignItems: 'center'
+                                                    }}
+                                                >
+                                                    <span>{p.symbol}</span>
+                                                    <span style={{ fontSize: '7px', opacity: 0.5 }}>{p.bit}</span>
+                                                </motion.div>
+                                            ))}
+                                        </div>
+
+                                        {/* Cursor hover glow tapped pointer */}
+                                        {isEveTapped && !isClampLocked && (
+                                            <div style={{
+                                                position: 'absolute',
+                                                left: fiberHoverX - 12,
+                                                top: '13px',
+                                                width: '24px',
+                                                height: '24px',
+                                                borderRadius: '50%',
+                                                border: '2px solid #FF0055',
+                                                background: 'rgba(255,0,85,0.2)',
+                                                boxShadow: '0 0 15px #FF0055',
+                                                pointerEvents: 'none',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center'
+                                            }}>
+                                                <Eye size={12} color="#fff" />
+                                            </div>
+                                        )}
+
+                                        {/* Physical locked clamp visual */}
+                                        {isClampLocked && (
+                                            <div style={{
+                                                position: 'absolute',
+                                                left: '50%',
+                                                transform: 'translateX(-50%)',
+                                                top: '8px',
+                                                padding: '4px 10px',
+                                                borderRadius: '6px',
+                                                border: '1px solid #FF0055',
+                                                background: '#1A050B',
+                                                color: '#FF0055',
+                                                fontSize: '9px',
+                                                fontFamily: 'monospace',
+                                                fontWeight: 'bold',
+                                                boxShadow: '0 0 10px rgba(255,0,85,0.3)',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: '4px'
+                                            }}>
+                                                <Eye size={10} />
+                                                TAP CLAMP LOCKED
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
 
-                                {/* Eve Toggle */}
-                                <motion.button
-                                    onClick={() => setEvePresent(!evePresent)}
-                                    whileHover={{ scale: 1.05 }}
-                                    whileTap={{ scale: 0.95 }}
+                                {/* Slider controls */}
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                                    
+                                    {/* 1. Fiber Length Slider (Environmental Noise) */}
+                                    <div style={{ padding: '14px', borderRadius: '10px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.04)' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                            <span style={{ fontSize: '11px', fontFamily: 'monospace', color: 'rgba(255,255,255,0.5)' }}>FIBER DISTANCE</span>
+                                            <span style={{ fontSize: '12px', fontFamily: 'monospace', color: '#8B5CF6', fontWeight: 'bold' }}>{fiberLength} km</span>
+                                        </div>
+                                        <input
+                                            type="range"
+                                            min="0"
+                                            max="50"
+                                            value={fiberLength}
+                                            onChange={(e) => setFiberLength(parseInt(e.target.value))}
+                                            style={{ width: '100%', accentColor: '#8B5CF6' }}
+                                        />
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9px', color: 'rgba(255,255,255,0.3)', marginTop: '4px' }}>
+                                            <span>0km (No Noise)</span>
+                                            <span>50km (Signal Dissipation Limit)</span>
+                                        </div>
+                                    </div>
+
+                                    {/* 2. Eve Intercept intensity slider */}
+                                    <div style={{
+                                        padding: '14px',
+                                        borderRadius: '10px',
+                                        background: 'rgba(0,0,0,0.3)',
+                                        border: '1px solid rgba(255,255,255,0.04)',
+                                        opacity: (isEveTapped || isClampLocked) ? 1 : 0.4,
+                                        transition: 'opacity 0.3s'
+                                    }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                            <span style={{ fontSize: '11px', fontFamily: 'monospace', color: 'rgba(255,255,255,0.5)' }}>EVE INTERCEPTION INTENSITY</span>
+                                            <span style={{ fontSize: '12px', fontFamily: 'monospace', color: '#FF0055', fontWeight: 'bold' }}>{eveInterceptionRate}%</span>
+                                        </div>
+                                        <input
+                                            type="range"
+                                            min="0"
+                                            max="100"
+                                            disabled={!(isEveTapped || isClampLocked)}
+                                            value={eveInterceptionRate}
+                                            onChange={(e) => setEveInterceptionRate(parseInt(e.target.value))}
+                                            style={{ width: '100%', accentColor: '#FF0055' }}
+                                        />
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9px', color: 'rgba(255,255,255,0.3)', marginTop: '4px' }}>
+                                            <span>0% (Subtle Tap)</span>
+                                            <span>100% (Aggressive Intercept)</span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Clamp lock button */}
+                                <button
+                                    onClick={() => setIsClampLocked(!isClampLocked)}
                                     style={{
-                                        padding: '14px 28px',
-                                        borderRadius: '12px',
-                                        background: evePresent
-                                            ? 'linear-gradient(135deg, rgba(239, 68, 68, 0.25) 0%, rgba(239, 68, 68, 0.15) 100%)'
-                                            : 'rgba(255, 255, 255, 0.05)',
-                                        border: evePresent ? '2px solid rgba(239, 68, 68, 0.6)' : '1px solid rgba(255, 255, 255, 0.2)',
-                                        boxShadow: evePresent ? '0 0 40px rgba(239, 68, 68, 0.4)' : 'none',
+                                        padding: '12px',
+                                        borderRadius: '8px',
+                                        border: '1px solid ' + (isClampLocked ? '#FF0055' : 'rgba(255,255,255,0.15)'),
+                                        background: isClampLocked ? 'rgba(255,0,85,0.15)' : 'transparent',
+                                        color: isClampLocked ? '#FF0055' : 'rgba(255,255,255,0.6)',
+                                        fontSize: '12px',
+                                        fontWeight: 'bold',
+                                        fontFamily: 'monospace',
                                         cursor: 'pointer',
                                         display: 'flex',
                                         alignItems: 'center',
-                                        gap: '12px',
-                                        color: evePresent ? '#EF4444' : 'rgba(255,255,255,0.5)',
-                                        fontWeight: 600,
-                                        fontSize: '16px',
+                                        justifyContent: 'center',
+                                        gap: '8px'
                                     }}
                                 >
-                                    {evePresent ? <Eye size={22} /> : <EyeOff size={22} />}
-                                    {evePresent ? 'EVE ACTIVE' : 'No Eavesdropper'}
-                                </motion.button>
-
-                                {loading && (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'rgba(139, 92, 246, 0.8)', fontSize: '14px', fontFamily: 'monospace' }}>
-                                        <motion.div animate={{ rotate: 360 }} transition={{ duration: 2, repeat: Infinity, ease: 'linear' }}>
-                                            <Activity size={18} />
-                                        </motion.div>
-                                        Transmitting photons...
-                                    </div>
-                                )}
+                                    {isClampLocked ? <EyeOff size={14} /> : <Eye size={14} />}
+                                    {isClampLocked ? "RELEASE TAP CLAMP" : "DEPLOY PERMANENT TAP CLAMP"}
+                                </button>
                             </div>
                         </SimCard>
 
-                        {/* BOB */}
-                        <SimCard
-                            title="Bob"
-                            subtitle="Quantum Receiver"
-                            icon={isSecure ? <Shield size={28} /> : <AlertTriangle size={28} />}
-                            color={isSecure ? '#10B981' : '#EF4444'}
-                            delay={0.3}
-                            pulse={!isSecure}
-                        >
-                            {/* Status Display */}
-                            <div style={{
-                                padding: '24px',
-                                borderRadius: '14px',
-                                background: isSecure
-                                    ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.15) 0%, rgba(16, 185, 129, 0.08) 100%)'
-                                    : 'linear-gradient(135deg, rgba(239, 68, 68, 0.15) 0%, rgba(239, 68, 68, 0.08) 100%)',
-                                border: `2px solid ${isSecure ? 'rgba(16, 185, 129, 0.4)' : 'rgba(239, 68, 68, 0.4)'}`,
-                            }}>
-                                <div style={{ fontSize: '12px', fontFamily: 'monospace', color: isSecure ? 'rgba(16, 185, 129, 0.8)' : 'rgba(239, 68, 68, 0.8)', marginBottom: '8px' }}>
-                                    CHANNEL STATUS
-                                </div>
-                                <motion.div
-                                    animate={{
-                                        textShadow: [
-                                            `0 0 20px ${isSecure ? 'rgba(16, 185, 129, 0.5)' : 'rgba(239, 68, 68, 0.5)'}`,
-                                            `0 0 40px ${isSecure ? 'rgba(16, 185, 129, 0.8)' : 'rgba(239, 68, 68, 0.8)'}`,
-                                            `0 0 20px ${isSecure ? 'rgba(16, 185, 129, 0.5)' : 'rgba(239, 68, 68, 0.5)'}`,
-                                        ],
-                                    }}
-                                    transition={{ duration: 2, repeat: Infinity }}
-                                    style={{ fontSize: '32px', fontWeight: 900, color: isSecure ? '#10B981' : '#EF4444' }}
-                                >
-                                    {isSecure ? '🔐 SECURE' : '⚠️ BREACH'}
-                                </motion.div>
-                            </div>
-
-                            {/* Shared Key */}
-                            <AnimatePresence>
-                                {aliceKey && (
-                                    <motion.div
-                                        initial={{ opacity: 0, y: 20 }}
-                                        animate={{ opacity: 1, y: 0 }}
-                                        exit={{ opacity: 0, y: -20 }}
-                                        style={{
-                                            marginTop: '20px',
-                                            padding: '20px',
-                                            borderRadius: '12px',
-                                            background: 'rgba(0,0,0,0.4)',
-                                            border: `2px solid ${isSecure ? 'rgba(16, 185, 129, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`,
-                                        }}
-                                    >
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-                                            <Lock size={16} color={isSecure ? '#10B981' : '#EF4444'} />
-                                            <span style={{ fontSize: '12px', color: isSecure ? '#10B981' : '#EF4444', fontFamily: 'monospace', textTransform: 'uppercase' }}>Shared Key</span>
-                                        </div>
-                                        <div style={{
-                                            padding: '12px',
-                                            borderRadius: '8px',
-                                            background: 'rgba(0,0,0,0.5)',
-                                            fontFamily: 'monospace',
-                                            fontSize: '12px',
-                                            color: isSecure ? 'rgba(16, 185, 129, 0.8)' : 'rgba(239, 68, 68, 0.8)',
-                                            wordBreak: 'break-all',
-                                            lineHeight: 1.6,
-                                        }}>
-                                            {aliceKey}
-                                        </div>
-                                    </motion.div>
-                                )}
-                            </AnimatePresence>
-
-                            {/* Metrics */}
-                            {aliceKey && (
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginTop: '20px' }}>
-                                    <div style={{ padding: '16px', borderRadius: '12px', background: 'rgba(0,0,0,0.4)' }}>
-                                        <div style={{ fontSize: '12px', color: 'rgba(255,255,255,0.5)', fontFamily: 'monospace' }}>Match Rate</div>
-                                        <div style={{ fontSize: '20px', fontWeight: 700, color: '#fff', marginTop: '4px' }}>{isSecure ? '99.8%' : '87.3%'}</div>
-                                    </div>
-                                    <div style={{ padding: '16px', borderRadius: '12px', background: 'rgba(0,0,0,0.4)' }}>
-                                        <div style={{ fontSize: '12px', color: 'rgba(255,255,255,0.5)', fontFamily: 'monospace' }}>Sift Rate</div>
-                                        <div style={{ fontSize: '20px', fontWeight: 700, color: '#fff', marginTop: '4px' }}>{isSecure ? '52.1%' : '48.9%'}</div>
+                        {/* 3. RECEIVER: BOB */}
+                        <SimCard title="Bob" subtitle="Quantum Receiver" icon={isSecure ? <Shield size={24} /> : <AlertTriangle size={24} />} color={isSecure ? "#10B981" : "#FF0055"}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                                
+                                {/* Live rolling QBER line chart */}
+                                <div style={{
+                                    padding: '14px',
+                                    borderRadius: '12px',
+                                    background: 'rgba(0,0,0,0.4)',
+                                    border: '1px solid rgba(255,255,255,0.05)'
+                                }}>
+                                    <span style={{ fontSize: '10px', fontFamily: 'monospace', color: 'rgba(255,255,255,0.4)', display: 'block', marginBottom: '8px' }}>
+                                        LIVE QUANTUM ERROR RATE (QBER) GRAPH
+                                    </span>
+                                    
+                                    {/* Chart graphic */}
+                                    <div style={{ height: '100px', width: '100%' }}>
+                                        {renderRollingChart()}
                                     </div>
                                 </div>
-                            )}
 
-                            {/* Description */}
-                            <div style={{
-                                marginTop: '20px',
-                                padding: '16px',
-                                borderRadius: '12px',
-                                background: 'rgba(0,0,0,0.3)',
-                                border: `1px solid ${isSecure ? 'rgba(16, 185, 129, 0.2)' : 'rgba(239, 68, 68, 0.2)'}`,
-                            }}>
-                                <p style={{ margin: 0, fontSize: '14px', color: 'rgba(255,255,255,0.7)', lineHeight: 1.6 }}>{description}</p>
+                                {/* Key comparison state block */}
+                                <div style={{
+                                    padding: '16px',
+                                    borderRadius: '12px',
+                                    background: 'rgba(0,0,0,0.4)',
+                                    border: `1px solid ${isSecure ? 'rgba(16,185,129,0.25)' : 'rgba(255,0,85,0.25)'}`
+                                }}>
+                                    <span style={{ fontSize: '10px', fontFamily: 'monospace', color: isSecure ? '#10B981' : '#FF0055', display: 'block', marginBottom: '8px' }}>
+                                        SHARED RECONCILED KEY
+                                    </span>
+                                    <div style={{
+                                        fontFamily: 'monospace',
+                                        fontSize: '13px',
+                                        color: isSecure ? '#10B981' : '#FF0055',
+                                        wordBreak: 'break-all',
+                                        background: 'rgba(0,0,0,0.3)',
+                                        padding: '10px',
+                                        borderRadius: '8px'
+                                    }}>
+                                        {isSecure ? aliceKey : "DISCARDED (BREACH)"}
+                                    </div>
+                                </div>
+
+                                {/* Live feedback summary text */}
+                                <div style={{
+                                    padding: '14px',
+                                    borderRadius: '10px',
+                                    background: 'rgba(0,0,0,0.2)',
+                                    borderLeft: `3px solid ${isSecure ? '#10B981' : '#FF0055'}`,
+                                    fontSize: '13px',
+                                    lineHeight: 1.5,
+                                    color: 'rgba(255,255,255,0.7)'
+                                }}>
+                                    {description}
+                                </div>
                             </div>
                         </SimCard>
                     </div>
                 </div>
             </section>
 
-            {/* ===== HOW IT WORKS ===== */}
-            <section style={{ padding: '120px 24px', position: 'relative', zIndex: 10 }}>
+            {/* ===== HOW IT WORKS SECTION ===== */}
+            <section style={{ padding: '80px 24px', position: 'relative', zIndex: 10 }}>
                 <div style={{ maxWidth: '1100px', margin: '0 auto' }}>
                     <motion.div
                         initial={{ opacity: 0, y: 30 }}
                         whileInView={{ opacity: 1, y: 0 }}
                         viewport={{ once: true }}
-                        style={{ textAlign: 'center', marginBottom: '80px' }}
+                        style={{ textAlign: 'center', marginBottom: '60px' }}
                     >
                         <h2 style={{
-                            fontSize: 'clamp(36px, 5vw, 56px)',
+                            fontSize: 'clamp(28px, 4vw, 44px)',
                             fontWeight: 800,
                             background: 'linear-gradient(135deg, #8B5CF6 0%, #00FFB3 100%)',
                             WebkitBackgroundClip: 'text',
                             WebkitTextFillColor: 'transparent',
-                            margin: 0,
+                            margin: 0
                         }}>
-                            How It Works
+                            How Quantum Intrusion Detection Works
                         </h2>
-                        <p style={{ fontSize: '18px', color: 'rgba(255,255,255,0.5)', marginTop: '16px' }}>
-                            The BB84 protocol uses quantum mechanics to detect eavesdropping
+                        <p style={{ fontSize: '16px', color: 'rgba(255,255,255,0.5)', marginTop: '12px' }}>
+                            The physics of photon measurements prevents silent eavesdropping.
                         </p>
                     </motion.div>
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '24px' }}>
                         {[
-                            { num: '01', title: 'Photon Transmission', desc: 'Alice sends polarized photons to Bob through the quantum channel', icon: <Send size={28} /> },
-                            { num: '02', title: 'Basis Reconciliation', desc: 'Alice and Bob compare measurement bases and discard mismatched results', icon: <Activity size={28} /> },
-                            { num: '03', title: 'Error Detection', desc: 'QBER analysis reveals eavesdropping attempts above 11% threshold', icon: <Shield size={28} /> },
+                            { num: '01', title: 'Photon Attenuation (Distance)', desc: 'As distance increases, signal scattering introduces a steady climb in noise (QBER). When signal-to-noise ratio drops too low, quantum reconciliation becomes impossible.', icon: <Atom size={24} /> },
+                            { num: '02', title: 'Basis Perturbation (Tapping)', desc: 'If Eve intercepts the photons, she must measure them in a guessed basis. This measurement collapses the quantum superposition, permanently introducing an extra 25% error (QBER) rate.', icon: <Activity size={24} /> },
+                            { num: '03', title: 'Threshold Discard (Security)', desc: 'Bob compares a subset of measurement bases with Alice. If the error rate crosses the critical 11% boundary, they instantly discard the key and halt transmission.', icon: <Shield size={24} /> },
                         ].map((step, i) => (
                             <motion.div
                                 key={i}
-                                initial={{ opacity: 0, y: 30 }}
+                                initial={{ opacity: 0, y: 20 }}
                                 whileInView={{ opacity: 1, y: 0 }}
                                 viewport={{ once: true }}
                                 transition={{ delay: i * 0.15 }}
-                                whileHover={{ scale: 1.03, borderColor: 'rgba(139, 92, 246, 0.5)' }}
                                 style={{
-                                    padding: '40px',
-                                    borderRadius: '20px',
-                                    background: 'rgba(255, 255, 255, 0.03)',
-                                    border: '1px solid rgba(255, 255, 255, 0.1)',
-                                    cursor: 'default',
+                                    padding: '30px',
+                                    borderRadius: '16px',
+                                    background: 'rgba(255, 255, 255, 0.02)',
+                                    border: '1px solid rgba(255, 255, 255, 0.08)'
                                 }}
                             >
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '24px' }}>
-                                    <span style={{ fontSize: '48px', fontWeight: 900, color: 'rgba(255, 255, 255, 0.08)' }}>{step.num}</span>
-                                    <div style={{ color: 'rgba(139, 92, 246, 0.7)' }}>{step.icon}</div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px' }}>
+                                    <span style={{ fontSize: '36px', fontWeight: 900, color: 'rgba(255, 255, 255, 0.05)' }}>{step.num}</span>
+                                    <div style={{ color: '#8B5CF6' }}>{step.icon}</div>
                                 </div>
-                                <h4 style={{ fontSize: '22px', fontWeight: 700, color: '#fff', margin: '0 0 12px 0' }}>{step.title}</h4>
-                                <p style={{ fontSize: '15px', color: 'rgba(255, 255, 255, 0.6)', margin: 0, lineHeight: 1.6 }}>{step.desc}</p>
+                                <h4 style={{ fontSize: '18px', fontWeight: 700, color: '#fff', margin: '0 0 10px 0' }}>{step.title}</h4>
+                                <p style={{ fontSize: '14px', color: 'rgba(255, 255, 255, 0.5)', margin: 0, lineHeight: 1.6 }}>{step.desc}</p>
                             </motion.div>
                         ))}
                     </div>
                 </div>
             </section>
 
-            {/* ===== CTA ===== */}
-            <section style={{ padding: '120px 24px', position: 'relative', zIndex: 10 }}>
-                <motion.div
-                    initial={{ opacity: 0, y: 30 }}
-                    whileInView={{ opacity: 1, y: 0 }}
-                    viewport={{ once: true }}
-                    style={{ maxWidth: '700px', margin: '0 auto', textAlign: 'center' }}
-                >
-                    <h2 style={{ fontSize: 'clamp(32px, 5vw, 48px)', fontWeight: 700, color: '#fff', margin: '0 0 16px 0' }}>
-                        Ready to test quantum-safe security?
-                    </h2>
-                    <p style={{ fontSize: '18px', color: 'rgba(255,255,255,0.5)', marginBottom: '40px' }}>
-                        Launch a live session and visualize eavesdropper detection in real-time
+            {/* ===== CTA REDIRECT TO SESSIONS ===== */}
+            <section style={{ padding: '80px 24px', position: 'relative', zIndex: 10, textAlign: 'center' }}>
+                <div style={{ maxWidth: '600px', margin: '0 auto' }}>
+                    <h3 style={{ fontSize: '24px', fontWeight: 700, color: '#fff', marginBottom: '12px' }}>
+                        Need to review previous simulation sessions?
+                    </h3>
+                    <p style={{ fontSize: '15px', color: 'rgba(255,255,255,0.5)', marginBottom: '28px' }}>
+                        All established sessions and detected intrusion details are archived for audit.
                     </p>
-                    <motion.button
-                        onClick={() => navigate('/simulator')}
-                        whileHover={{ scale: 1.05, boxShadow: '0 0 80px rgba(0, 255, 179, 0.6)' }}
-                        whileTap={{ scale: 0.98 }}
+                    <button
+                        onClick={() => navigate('/sessions')}
                         style={{
-                            padding: '22px 48px',
-                            fontSize: '20px',
-                            fontWeight: 700,
-                            color: '#000',
-                            background: 'linear-gradient(135deg, #00FFB3 0%, #8B5CF6 100%)',
-                            border: 'none',
-                            borderRadius: '16px',
+                            padding: '14px 28px',
+                            background: 'rgba(255,255,255,0.05)',
+                            border: '1px solid rgba(255,255,255,0.15)',
+                            borderRadius: '10px',
+                            color: '#fff',
+                            fontWeight: 'bold',
                             cursor: 'pointer',
-                            boxShadow: '0 0 60px rgba(0, 255, 179, 0.4)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '8px'
                         }}
                     >
-                        Launch Full Simulator
-                    </motion.button>
-                </motion.div>
+                        View Session History <ArrowRight size={16} />
+                    </button>
+                </div>
             </section>
 
-            {/* CSS */}
+            {/* Local Styles */}
             <style>{`
                 @keyframes gradient-shift {
                     0%, 100% { background-position: 0% 50%; }
                     50% { background-position: 100% 50%; }
                 }
                 * { box-sizing: border-box; }
-                input:focus { outline: none; border-color: #00FFB3 !important; }
+                input[type="number"] {
+                    padding: 8px 12px;
+                    border-radius: 6px;
+                    width: 100%;
+                    font-size: 14px;
+                    font-family: monospace;
+                }
+                input[type="range"] {
+                    cursor: pointer;
+                }
             `}</style>
         </div>
     );
 }
 
-// ===== COMPONENTS =====
-
 function StatusItem({ icon, label, value, color }: { icon: React.ReactNode; label: string; value: string; color: string }) {
     return (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div style={{ color }}>{icon}</div>
-            <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: '14px' }}>{label}:</span>
-            <span style={{ color, fontWeight: 700, fontFamily: 'monospace', fontSize: '15px' }}>{value}</span>
+            <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: '13px' }}>{label}:</span>
+            <span style={{ color, fontWeight: 700, fontFamily: 'monospace', fontSize: '14px' }}>{value}</span>
         </div>
     );
 }
 
-function SimCard({ title, subtitle, icon, color, delay = 0, pulse = false, children }: {
+function SimCard({ title, subtitle, icon, color, children }: {
     title: string;
     subtitle: string;
     icon: React.ReactNode;
     color: string;
-    delay?: number;
-    pulse?: boolean;
     children: React.ReactNode;
 }) {
     return (
-        <motion.div
-            initial={{ opacity: 0, y: 50 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.8, delay }}
-        >
-            <motion.div
-                animate={pulse ? {
-                    boxShadow: [`0 0 60px ${color}40`, `0 0 100px ${color}60`, `0 0 60px ${color}40`],
-                } : {}}
-                transition={{ duration: 2, repeat: pulse ? Infinity : 0 }}
-                style={{
-                    padding: '32px',
-                    borderRadius: '24px',
-                    background: 'rgba(0, 0, 0, 0.6)',
-                    border: `1px solid ${color}40`,
-                    backdropFilter: 'blur(20px)',
-                    boxShadow: `0 0 60px ${color}30`,
-                    height: '100%',
-                }}
-            >
+        <div style={{
+            padding: '28px',
+            borderRadius: '20px',
+            background: 'rgba(5, 5, 12, 0.7)',
+            border: `1px solid rgba(255, 255, 255, 0.08)`,
+            boxShadow: `0 10px 40px rgba(0,0,0,0.5), inset 0 1px 1px rgba(255,255,255,0.05)`,
+            backdropFilter: 'blur(10px)',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between'
+        }}>
+            <div>
                 {/* Header */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginBottom: '24px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
                     <div style={{
-                        padding: '14px',
-                        borderRadius: '14px',
-                        background: `${color}20`,
+                        padding: '10px',
+                        borderRadius: '10px',
+                        background: `${color}15`,
                         color,
                         display: 'flex',
                         alignItems: 'center',
@@ -865,13 +943,12 @@ function SimCard({ title, subtitle, icon, color, delay = 0, pulse = false, child
                         {icon}
                     </div>
                     <div>
-                        <h3 style={{ margin: 0, fontSize: '24px', fontWeight: 800, color: '#fff' }}>{title}</h3>
-                        <p style={{ margin: '4px 0 0 0', fontSize: '13px', fontFamily: 'monospace', color: `${color}99`, textTransform: 'uppercase', letterSpacing: '1px' }}>{subtitle}</p>
+                        <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#fff' }}>{title}</h3>
+                        <p style={{ margin: '2px 0 0 0', fontSize: '11px', fontFamily: 'monospace', color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{subtitle}</p>
                     </div>
                 </div>
-
                 {children}
-            </motion.div>
-        </motion.div>
+            </div>
+        </div>
     );
 }
