@@ -19,6 +19,8 @@ class Settings(BaseSettings):
         "https://q-secure.vercel.app",      # Vercel production frontend
         "https://q-secure.web.app",         # Firebase Hosting
         "https://q-secure.firebaseapp.com", # Firebase alternate domain
+        "https://q-cdc64.web.app",          # Firebase Hosting (authDomain alias)
+        "https://q-cdc64.firebaseapp.com",  # Firebase authDomain
     ]
     BACKEND_CORS_ORIGIN_REGEX: str = r"https://q-secure.*\.vercel\.app"
 
