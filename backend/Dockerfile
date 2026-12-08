@@ -5,10 +5,8 @@ WORKDIR /app
 COPY requirements.txt .
 
 # Fix PyYAML/Cython compatibility
-RUN echo "Cython<3.0" > /tmp/constraints.txt
-
-RUN PIP_CONSTRAINT=/tmp/constraints.txt \
-    pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip
+RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
