@@ -17,8 +17,8 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173",            # Vite local dev (IPv4)
         "http://localhost:3000",            # Optional local dev
         "https://q-secure.vercel.app",      # Vercel production frontend
-        "https://q-96aac.web.app",          # Firebase Hosting
-        "https://q-96aac.firebaseapp.com",  # Firebase alternate domain
+        "https://q-secure.web.app",         # Firebase Hosting
+        "https://q-secure.firebaseapp.com", # Firebase alternate domain
     ]
     BACKEND_CORS_ORIGIN_REGEX: str = r"https://q-secure.*\.vercel\.app"
 

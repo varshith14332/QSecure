@@ -31,7 +31,7 @@ def init_firebase():
                 firebase_admin.initialize_app(cert)
             else:
                 # Use Application Default Credentials (ADC) for Cloud Run/GCP
-                project_id = os.getenv("FIREBASE_PROJECT_ID", "q-96aac")
+                project_id = os.getenv("FIREBASE_PROJECT_ID", "q-secure")
                 firebase_admin.initialize_app(options={"projectId": project_id})
 
         db = firestore.client()
