@@ -2,7 +2,8 @@ import axios from 'axios';
 import { auth } from './firebase';
 import type { SimulationResponse, EncryptionResponse, DecryptionResponse, StatusResponse } from '../types/index';
 
-const API_URL = `${import.meta.env.VITE_API_BASE_URL}/api/v1`;
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'https://q-secure-871835679315.asia-south1.run.app').replace(/\/+$/, '');
+const API_URL = `${API_BASE_URL}/api/v1`;
 
 
 const api = axios.create({
