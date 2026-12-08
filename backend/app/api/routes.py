@@ -1,9 +1,10 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Header
 from ..quantum.bb84 import BB84Protocol
 from ..security.key_manager import key_manager
 from ..security.encryption import AESCipher
 from .schemas import (
     SimulationRequest, SimulationResponse,
+    RecordSessionRequest,
     EncryptionRequest, EncryptionResponse,
     DecryptionRequest, DecryptionResponse,
     StatusResponse,
@@ -15,7 +16,7 @@ from ..security.firestore_logger import log_session, log_attack
 from ..intelligence.analyzer import SecurityAnalyzer
 import binascii
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from ..security.auth import verify_token
 from firebase_admin import firestore
@@ -57,6 +58,16 @@ def _serialize_session(doc) -> Dict[str, Any]:
     if hasattr(data.get("timestamp"), "isoformat"):
         data["timestamp"] = data["timestamp"].isoformat()
     return data
+
+
+def _optional_user_id(authorization: Optional[str] = Header(default=None)) -> Optional[str]:
+    if not authorization:
+        return None
+    try:
+        decoded = verify_token(authorization=authorization)
+        return decoded.get("uid")
+    except HTTPException:
+        return None
 
 
 @router.get("/analytics/me", response_model=AnalyticsMetrics)
@@ -151,6 +162,35 @@ def start_session(user=Depends(verify_token)):
     return {"message": "Session started"}
 
 
+@router.post("/sessions/record")
+def record_session(request: RecordSessionRequest, user=Depends(verify_token)):
+    uid = user["uid"]
+    db = get_db()
+
+    if not db:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+
+    try:
+        _, doc_ref = db.collection("sessions").add({
+            "userId": uid,
+            "keyLength": request.key_length,
+            "qber": request.qber,
+            "isSecure": request.is_secure,
+            "evePresent": request.eve_present,
+            "createdAt": firestore.SERVER_TIMESTAMP,
+        })
+        if request.eve_present or not request.is_secure:
+            db.collection("attacks").add({
+                "userId": uid,
+                "sessionId": doc_ref.id,
+                "qber": request.qber,
+                "detectedAt": firestore.SERVER_TIMESTAMP,
+            })
+        return {"id": doc_ref.id, "message": "Session recorded"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to record session: {str(e)}")
+
+
 @router.get("/sessions/me")
 def my_sessions(user=Depends(verify_token)):
     uid = user["uid"]
@@ -171,7 +211,10 @@ def my_sessions(user=Depends(verify_token)):
 
 
 @router.post("/simulate", response_model=SimulationResponse)
-async def run_simulation(request: SimulationRequest):
+async def run_simulation(
+    request: SimulationRequest,
+    user_id: Optional[str] = Depends(_optional_user_id),
+):
     protocol = BB84Protocol(
         key_length=request.key_length,
         eve_present=request.eve_present
@@ -183,11 +226,12 @@ async def run_simulation(request: SimulationRequest):
         key_length=request.key_length,
         qber=result.qber,
         eve_present=request.eve_present,
-        is_secure=result.is_secure
+        is_secure=result.is_secure,
+        user_id=user_id,
     )
 
     if not result.is_secure and session_id:
-        log_attack(session_id=session_id, qber=result.qber)
+        log_attack(session_id=session_id, qber=result.qber, user_id=user_id)
 
     # Key Manager logic (unchanged)
     if result.is_secure:

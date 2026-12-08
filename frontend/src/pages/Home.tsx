@@ -5,6 +5,7 @@ import {
     Send, Radio, Lock, Zap, AlertTriangle, Eye, EyeOff,
     ArrowRight, Sparkles, Shield, Activity, Atom, Play, Pause, RefreshCw
 } from 'lucide-react';
+import { recordSession } from '../services/api';
 
 const QUANTUM_SYMBOLS = ['|↑⟩', '|→⟩', '|↗⟩', '|↖⟩', '|0⟩', '|1⟩', '|+⟩', '|-⟩'];
 
@@ -33,6 +34,8 @@ export default function Home() {
     // --- Tracks Mouse Hover Coordinate on Fiber Line for Hover Glow ---
     const fiberRef = useRef<HTMLDivElement>(null);
     const [fiberHoverX, setFiberHoverX] = useState(0);
+    const lastStreamLogAtRef = useRef<number>(0);
+    const lastStreamSecureRef = useRef<boolean | null>(null);
 
     // --- Tracking Global Mouse for Background Glow ---
     useEffect(() => {
@@ -110,37 +113,66 @@ export default function Home() {
             }));
             setLivePhotons(newPhotons);
 
+            // 9. Persist throttled live-stream snapshots to Firestore via backend
+            const now = Date.now();
+            const isFirstLog = lastStreamLogAtRef.current === 0;
+            const enteredBreach = !secure && lastStreamSecureRef.current === true && now - lastStreamLogAtRef.current >= 3000;
+            const intervalElapsed = now - lastStreamLogAtRef.current >= 15000;
+            lastStreamSecureRef.current = secure;
+
+            if (isFirstLog || enteredBreach || intervalElapsed) {
+                lastStreamLogAtRef.current = now;
+                recordSession({
+                    key_length: keyLength,
+                    qber: calculatedQber,
+                    is_secure: secure,
+                    eve_present: isTapActive,
+                }).catch((err) => console.error('Failed to record stream session:', err));
+            }
+
         }, 700);
 
         return () => clearInterval(interval);
-    }, [simMode, isStreaming, fiberLength, eveInterceptionRate, isEveTapped, isClampLocked]);
+    }, [simMode, isStreaming, fiberLength, eveInterceptionRate, isEveTapped, isClampLocked, keyLength]);
 
     // --- Manual Simulation Handlers (Original Mode) ---
-    const handleManualSimulation = () => {
+    const handleManualSimulation = async () => {
         setLoading(true);
-        setTimeout(() => {
-            const isTapActive = isClampLocked || isEveTapped;
-            const simQber = isTapActive
-                ? (fiberLength * 0.0028) + (eveInterceptionRate / 100) * 0.25 + (Math.random() * 0.03)
-                : (fiberLength * 0.0028) + (0.01 + Math.random() * 0.02);
-            
-            const finalQber = Math.max(0.005, Math.min(0.5, simQber));
-            setQber(finalQber);
-            
-            const secure = finalQber <= 0.11;
-            setIsSecure(secure);
-            
-            if (secure) {
-                setAliceKey(Array(16).fill(0).map(() => Math.random() > 0.5 ? '1' : '0').join('') + '...');
-                setDescription(`✓ Protocol complete. Key established successfully at QBER: ${(finalQber * 100).toFixed(2)}%.`);
-            } else {
-                setAliceKey("DISCARDED (BREACH)");
-                setDescription(`🚨 Security alert. QBER: ${(finalQber * 100).toFixed(2)}% breached 11% threshold.`);
-            }
-            
-            setQberHistory(prev => [...prev.slice(1), finalQber]);
+        await new Promise((resolve) => setTimeout(resolve, 1800));
+
+        const isTapActive = isClampLocked || isEveTapped;
+        const simQber = isTapActive
+            ? (fiberLength * 0.0028) + (eveInterceptionRate / 100) * 0.25 + (Math.random() * 0.03)
+            : (fiberLength * 0.0028) + (0.01 + Math.random() * 0.02);
+
+        const finalQber = Math.max(0.005, Math.min(0.5, simQber));
+        setQber(finalQber);
+
+        const secure = finalQber <= 0.11;
+        setIsSecure(secure);
+
+        if (secure) {
+            setAliceKey(Array(16).fill(0).map(() => Math.random() > 0.5 ? '1' : '0').join('') + '...');
+            setDescription(`✓ Protocol complete. Key established successfully at QBER: ${(finalQber * 100).toFixed(2)}%.`);
+        } else {
+            setAliceKey("DISCARDED (BREACH)");
+            setDescription(`🚨 Security alert. QBER: ${(finalQber * 100).toFixed(2)}% breached 11% threshold.`);
+        }
+
+        setQberHistory(prev => [...prev.slice(1), finalQber]);
+
+        try {
+            await recordSession({
+                key_length: keyLength,
+                qber: finalQber,
+                is_secure: secure,
+                eve_present: isTapActive,
+            });
+        } catch (err) {
+            console.error('Failed to record session:', err);
+        } finally {
             setLoading(false);
-        }, 1800);
+        }
     };
 
     // --- Reset Simulator ---

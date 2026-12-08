@@ -76,6 +76,34 @@ export async function fetchMySessions() {
     return res.json();
 }
 
+export interface RecordSessionPayload {
+    key_length: number;
+    qber: number;
+    is_secure: boolean;
+    eve_present: boolean;
+}
+
+export async function recordSession(payload: RecordSessionPayload) {
+    const token = await getAuthToken();
+
+    const res = await fetch(
+        `${API_URL}/sessions/record`,
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(payload),
+        }
+    );
+
+    if (!res.ok) {
+        throw new Error(await parseError(res, "Failed to record session"));
+    }
+    return res.json();
+}
+
 export const runSimulation = async (keyLength: number, evePresent: boolean): Promise<SimulationResponse> => {
     const response = await api.post<SimulationResponse>('/simulate', { key_length: keyLength, eve_present: evePresent });
     return response.data;
