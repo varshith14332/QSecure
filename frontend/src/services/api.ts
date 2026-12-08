@@ -1,5 +1,6 @@
 import axios from 'axios';
-import { auth } from './firebase';
+import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { auth, db } from './firebase';
 import type { SimulationResponse, EncryptionResponse, DecryptionResponse, StatusResponse } from '../types/index';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'https://q-secure-871835679315.asia-south1.run.app').replace(/\/+$/, '');
@@ -97,6 +98,26 @@ export async function recordSession(payload: RecordSessionPayload) {
             body: JSON.stringify(payload),
         }
     );
+
+    if (res.status === 404 && auth.currentUser) {
+        const docRef = await addDoc(collection(db, "sessions"), {
+            userId: auth.currentUser.uid,
+            keyLength: payload.key_length,
+            qber: payload.qber,
+            isSecure: payload.is_secure,
+            evePresent: payload.eve_present,
+            createdAt: serverTimestamp(),
+        });
+        if (payload.eve_present || !payload.is_secure) {
+            await addDoc(collection(db, "attacks"), {
+                userId: auth.currentUser.uid,
+                sessionId: docRef.id,
+                qber: payload.qber,
+                detectedAt: serverTimestamp(),
+            });
+        }
+        return { id: docRef.id, message: "Session recorded" };
+    }
 
     if (!res.ok) {
         throw new Error(await parseError(res, "Failed to record session"));
