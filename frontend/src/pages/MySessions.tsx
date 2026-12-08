@@ -3,8 +3,42 @@ import { motion } from "framer-motion";
 import { fetchMySessions } from "../services/api";
 import { Clock, CheckCircle, AlertTriangle, Database } from "lucide-react";
 
+function formatSessionDate(rawTimestamp: unknown): string {
+    if (!rawTimestamp) return "N/A";
+
+    if (typeof rawTimestamp === "string") {
+        const parsed = new Date(rawTimestamp);
+        return Number.isNaN(parsed.getTime()) ? "N/A" : parsed.toLocaleString();
+    }
+
+    if (typeof rawTimestamp === "number") {
+        const ms = rawTimestamp > 1e11 ? rawTimestamp : rawTimestamp * 1000;
+        const parsed = new Date(ms);
+        return Number.isNaN(parsed.getTime()) ? "N/A" : parsed.toLocaleString();
+    }
+
+    if (typeof rawTimestamp === "object") {
+        const tsObj = rawTimestamp as { _seconds?: number; seconds?: number };
+        const seconds = tsObj._seconds ?? tsObj.seconds;
+        if (typeof seconds === "number") {
+            return new Date(seconds * 1000).toLocaleString();
+        }
+    }
+
+    return "N/A";
+}
+
+interface SessionRecord {
+    id: string;
+    qber: number;
+    isSecure: boolean;
+    evePresent: boolean;
+    createdAt?: unknown;
+    timestamp?: unknown;
+}
+
 export default function MySessions() {
-    const [sessions, setSessions] = useState<any[]>([]);
+    const [sessions, setSessions] = useState<SessionRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
@@ -97,9 +131,7 @@ export default function MySessions() {
                                         <div className="flex items-center gap-2">
                                             <Clock size={14} className="text-dim group-hover:text-primary transition-colors" />
                                             <span className="text-gray-300">
-                                                {session.createdAt
-                                                    ? new Date(session.createdAt._seconds * 1000).toLocaleString()
-                                                    : 'N/A'}
+                                                {formatSessionDate(session.createdAt ?? session.timestamp)}
                                             </span>
                                         </div>
                                     </td>

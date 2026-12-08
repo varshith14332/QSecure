@@ -3,8 +3,8 @@ from ..quantum.bb84 import BB84Protocol
 from ..security.key_manager import key_manager
 from ..security.encryption import AESCipher
 from .schemas import (
-    SimulationRequest, SimulationResponse, 
-    EncryptionRequest, EncryptionResponse, 
+    SimulationRequest, SimulationResponse,
+    EncryptionRequest, EncryptionResponse,
     DecryptionRequest, DecryptionResponse,
     StatusResponse,
     AnalysisRequest, AnalysisResponse,
@@ -14,7 +14,8 @@ from .logger import Logger
 from ..security.firestore_logger import log_session, log_attack
 from ..intelligence.analyzer import SecurityAnalyzer
 import binascii
-from typing import List
+from datetime import datetime
+from typing import Any, Dict, List
 
 from ..security.auth import verify_token
 from firebase_admin import firestore
@@ -22,37 +23,75 @@ from ..config.firebase_config import get_db
 
 router = APIRouter()
 
+
+def _extract_timestamp_seconds(data: Dict[str, Any]) -> float:
+    """Extract a numeric epoch-seconds timestamp from Firestore session fields."""
+    ts = data.get("createdAt") or data.get("timestamp")
+    if ts is None:
+        return 0.0
+    if hasattr(ts, "timestamp"):
+        return float(ts.timestamp())
+    if isinstance(ts, (int, float)):
+        return float(ts) / 1000.0 if ts > 1e11 else float(ts)
+    if isinstance(ts, str):
+        try:
+            return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return 0.0
+    if isinstance(ts, dict):
+        sec = ts.get("_seconds") or ts.get("seconds")
+        if isinstance(sec, (int, float)):
+            return float(sec)
+    return 0.0
+
+
+def _serialize_session(doc) -> Dict[str, Any]:
+    """Convert a Firestore session document into a JSON-safe dictionary."""
+    data = doc.to_dict() or {}
+    data["id"] = doc.id
+    ts = data.get("createdAt") or data.get("timestamp")
+    if hasattr(ts, "isoformat"):
+        data["createdAt"] = ts.isoformat()
+    elif ts is not None and "createdAt" not in data:
+        data["createdAt"] = ts
+    if hasattr(data.get("timestamp"), "isoformat"):
+        data["timestamp"] = data["timestamp"].isoformat()
+    return data
+
+
 @router.get("/analytics/me", response_model=AnalyticsMetrics)
 def get_analytics(user=Depends(verify_token)):
     uid = user["uid"]
     db = get_db()
-    
+
     if not db:
         raise HTTPException(status_code=503, detail="Database unavailable")
-        
-    docs = db.collection("sessions").where("userId", "==", uid).stream()
-    
-    total = 0
-    secure = 0
-    compromised = 0
-    eve = 0
-    total_qber = 0.0
-    
-    for doc in docs:
-        data = doc.to_dict()
-        total += 1
-        if data.get("isSecure"):
-            secure += 1
-        else:
-            compromised += 1
-            
-        if data.get("evePresent"):
-            eve += 1
-            
-        total_qber += data.get("qber", 0.0)
-        
+
+    try:
+        docs = db.collection("sessions").where("userId", "==", uid).stream()
+        total = 0
+        secure = 0
+        compromised = 0
+        eve = 0
+        total_qber = 0.0
+
+        for doc in docs:
+            data = doc.to_dict() or {}
+            total += 1
+            if data.get("isSecure"):
+                secure += 1
+            else:
+                compromised += 1
+
+            if data.get("evePresent"):
+                eve += 1
+
+            total_qber += data.get("qber", 0.0)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to query analytics: {str(e)}")
+
     avg_qber = total_qber / total if total > 0 else 0.0
-    
+
     return AnalyticsMetrics(
         totalSessions=total,
         secureSessions=secure,
@@ -61,82 +100,75 @@ def get_analytics(user=Depends(verify_token)):
         averageQBER=avg_qber
     )
 
+
 @router.get("/analytics/qber", response_model=List[QBERPoint])
 def get_qber_timeline(user=Depends(verify_token)):
     uid = user["uid"]
     db = get_db()
-    
+
     if not db:
         raise HTTPException(status_code=503, detail="Database unavailable")
-        
-    # Get last 50 sessions for timeline
-    docs = (
-        db.collection("sessions")
-        .where("userId", "==", uid)
-        .order_by("createdAt", direction=firestore.Query.ASCENDING) # Ascending for chart
-        .limit(50)
-        .stream()
-    )
-    
-    points = []
-    for doc in docs:
-        data = doc.to_dict()
-        created_at = data.get("createdAt")
-        # Firestore timestamp to millis
-        ts = int(created_at.timestamp() * 1000) if created_at else 0
-        
-        points.append(QBERPoint(
-            time=ts,
+
+    try:
+        # Query without composite order_by index requirement and sort in Python
+        docs = db.collection("sessions").where("userId", "==", uid).stream()
+        records = [doc.to_dict() or {} for doc in docs]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to query QBER timeline: {str(e)}")
+
+    records.sort(key=_extract_timestamp_seconds)
+    recent_records = records[-50:]
+
+    return [
+        QBERPoint(
+            time=int(_extract_timestamp_seconds(data) * 1000),
             qber=data.get("qber", 0.0)
-        ))
-        
-    return points
+        )
+        for data in recent_records
+    ]
+
 
 @router.post("/start-session")
 def start_session(user=Depends(verify_token)):
     user_id = user["uid"]
     db = get_db()
-    
+
     if not db:
         raise HTTPException(status_code=503, detail="Database unavailable")
 
-    # existing session logic (mocked/implied by previous context, writing to 'sessions' collection)
-    # The previous log_session function does this similarly, but this is a specific user-triggered start
-    
-    doc_ref = db.collection("sessions").add({
-        "userId": user_id,
-        "isSecure": True,
-        "evePresent": False,
-        "qber": 0,
-        "keyLength": 100,
-        "createdAt": firestore.SERVER_TIMESTAMP
-    })
-    
+    try:
+        db.collection("sessions").add({
+            "userId": user_id,
+            "isSecure": True,
+            "evePresent": False,
+            "qber": 0,
+            "keyLength": 100,
+            "createdAt": firestore.SERVER_TIMESTAMP
+        })
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to start session: {str(e)}")
+
     return {"message": "Session started"}
+
 
 @router.get("/sessions/me")
 def my_sessions(user=Depends(verify_token)):
     uid = user["uid"]
     db = get_db()
-    
+
     if not db:
         raise HTTPException(status_code=503, detail="Database unavailable")
 
-    docs = (
-        db.collection("sessions")
-        .where("userId", "==", uid)
-        .order_by("createdAt", direction=firestore.Query.DESCENDING)
-        .limit(20)
-        .stream()
-    )
+    try:
+        # Query without composite order_by index requirement and sort in Python
+        docs = db.collection("sessions").where("userId", "==", uid).stream()
+        sessions = [_serialize_session(doc) for doc in docs]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to load sessions: {str(e)}")
 
-    sessions = []
-    for doc in docs:
-        data = doc.to_dict()
-        data["id"] = doc.id
-        sessions.append(data)
+    sessions.sort(key=_extract_timestamp_seconds, reverse=True)
+    return sessions[:20]
 
-    return sessions
 
 @router.post("/simulate", response_model=SimulationResponse)
 async def run_simulation(request: SimulationRequest):
@@ -146,7 +178,7 @@ async def run_simulation(request: SimulationRequest):
     )
     result = protocol.run()
 
-    # 🔥 Firestore logging
+    # Firestore logging
     session_id = log_session(
         key_length=request.key_length,
         qber=result.qber,
@@ -174,7 +206,6 @@ async def run_simulation(request: SimulationRequest):
     )
 
 
-
 @router.post("/analyze", response_model=AnalysisResponse)
 async def analyze_security(request: AnalysisRequest):
     report = SecurityAnalyzer.generate_report(
@@ -184,6 +215,7 @@ async def analyze_security(request: AnalysisRequest):
     )
     return AnalysisResponse(report=report)
 
+
 @router.get("/status", response_model=StatusResponse)
 async def get_status():
     return StatusResponse(
@@ -191,31 +223,33 @@ async def get_status():
         key_timestamp=key_manager.key_timestamp
     )
 
+
 @router.post("/encrypt", response_model=EncryptionResponse)
 async def encrypt_message(request: EncryptionRequest):
     key_bytes = key_manager.get_key_bytes()
     if not key_bytes:
         raise HTTPException(status_code=403, detail="No secure key established. Run simulation first.")
-    
+
     ciphertext, iv = AESCipher.encrypt(key_bytes, request.message)
-    
+
     # Return as hex
     return EncryptionResponse(
         ciphertext=binascii.hexlify(ciphertext).decode(),
         iv=binascii.hexlify(iv).decode(),
-        auth_tag="" 
+        auth_tag=""
     )
+
 
 @router.post("/decrypt", response_model=DecryptionResponse)
 async def decrypt_message(request: DecryptionRequest):
     key_bytes = key_manager.get_key_bytes()
     if not key_bytes:
         raise HTTPException(status_code=403, detail="No secure key established.")
-    
+
     try:
         ct_bytes = binascii.unhexlify(request.ciphertext)
         iv_bytes = binascii.unhexlify(request.iv)
-        
+
         plaintext = AESCipher.decrypt(key_bytes, ct_bytes, iv_bytes)
         return DecryptionResponse(message=plaintext)
     except Exception as e:

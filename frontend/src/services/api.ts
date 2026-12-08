@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { auth } from './firebase';
 import type { SimulationResponse, EncryptionResponse, DecryptionResponse, StatusResponse } from '../types/index';
 
 const API_URL = `${import.meta.env.VITE_API_BASE_URL}/api/v1`;
@@ -11,15 +12,32 @@ const api = axios.create({
     },
 });
 
+async function getAuthToken(): Promise<string> {
+    if (auth.currentUser) {
+        const freshToken = await auth.currentUser.getIdToken();
+        localStorage.setItem("token", freshToken);
+        return freshToken;
+    }
+
+    const storedToken = localStorage.getItem("token");
+    if (!storedToken) {
+        throw new Error("Not authenticated");
+    }
+    return storedToken;
+}
+
+async function parseError(res: Response, fallback: string): Promise<string> {
+    try {
+        const body = await res.json();
+        if (body?.detail) return String(body.detail);
+    } catch {
+        // Ignore non-JSON error responses
+    }
+    return `${fallback} (${res.status})`;
+}
+
 export const startSession = async () => {
-    const token = localStorage.getItem("token");
-
-    // Using axios instance instead of fetch to maintain consistency with base URL config
-    // but using the provided logic pattern regarding Authorization header.
-    // Note: Standard axios instance usage would be cleaner, but adhering to user request logic for now.
-
-    // Since user provided fetch logic with imports, I will adapt it to the existing file style or include it directly.
-    // The user explicitly asked to "add this... code", so I will add it as an export.
+    const token = await getAuthToken();
 
     const res = await fetch(
         `${API_URL}/start-session`,
@@ -31,11 +49,15 @@ export const startSession = async () => {
         }
     );
 
+    if (!res.ok) {
+        throw new Error(await parseError(res, "Failed to start session"));
+    }
+
     return res.json();
 };
 
 export async function fetchMySessions() {
-    const token = localStorage.getItem("token");
+    const token = await getAuthToken();
 
     const res = await fetch(
         `${API_URL}/sessions/me`,
@@ -47,7 +69,9 @@ export async function fetchMySessions() {
         }
     );
 
-    if (!res.ok) throw new Error("Unauthorized");
+    if (!res.ok) {
+        throw new Error(await parseError(res, "Failed to load sessions"));
+    }
     return res.json();
 }
 
@@ -94,20 +118,20 @@ export interface QBERPoint {
 }
 
 export async function fetchAnalytics(): Promise<AnalyticsMetrics> {
-    const token = localStorage.getItem("token");
+    const token = await getAuthToken();
     const res = await fetch(`${API_URL}/analytics/me`, {
         headers: { Authorization: `Bearer ${token}` }
     });
-    if (!res.ok) throw new Error("Failed to fetch analytics");
+    if (!res.ok) throw new Error(await parseError(res, "Failed to fetch analytics"));
     return res.json();
 }
 
 export async function fetchQBERTimeline(): Promise<QBERPoint[]> {
-    const token = localStorage.getItem("token");
+    const token = await getAuthToken();
     const res = await fetch(`${API_URL}/analytics/qber`, {
         headers: { Authorization: `Bearer ${token}` }
     });
-    if (!res.ok) throw new Error("Failed to fetch timeline");
+    if (!res.ok) throw new Error(await parseError(res, "Failed to fetch timeline"));
     return res.json();
 }
 
